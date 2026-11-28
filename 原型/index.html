@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<!--
+  《test3》网页原型 · 页面结构（封闭测试 0.0.6）
+  ============================================================================
+  本文件只是静态骨架：所有棋子、提示层、角色卡、走棋记录都由 ui.js 在运行时
+  创建/填充；页面没有框架、没有构建步骤，直接双击打开即可。
+
+  区域顺序（自上而下）：
+    1) .app
+       ├─ header.top        顶栏：标题+版本、当前回合、重新开局
+       └─ .layout           两栏：左棋盘 / 右侧栏
+            ├─ .board-wrap  #board：棋盘底板 + 绝对定位的棋子与提示层
+            └─ aside.side   右侧栏：#placeSide 摆盘面板（默认隐藏）、状态、
+                            操作按钮、死亡区、走棋记录、图例说明
+    2) #setup               选人弹层（初始显示）：双方各选角色 + 人机开关/难度
+    3) #placeBar            摆盘阶段底部提示条（默认隐藏）
+    4) #over                终局弹层（默认隐藏）
+    5) #skillAsk            通用确认/选择弹层（默认隐藏）
+    6) script 规则引擎 → 界面逻辑（顺序不可颠倒，见文件末尾说明）
+
+  调试参数见 ui.js 的 init() 末尾与 ../docs/代码说明.md（?pos= / ai= / level= 等）。
+-->
+
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <!-- 移动端适配：页面宽度跟随设备，棋盘按 CSS 比例缩放 -->
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>《test3》网页原型</title>
+  <!-- 样式表：主题变量、布局、棋盘/棋子/提示层、选人/弹窗面板（见 style.css） -->
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- 主应用容器：顶栏 + 两栏布局；无任何内联事件，全部由 ui.js 绑定 -->
+  <div class="app">
+    <!-- 顶栏：标题与版本号（#turn 的文案/颜色由 ui.js 每帧更新）、重新开局 -->
+    <header class="top">
+      <h1>《test3》<small>封闭测试 0.0.6</small></h1>
+      <div style="display:flex;gap:10px;align-items:center">
+        <span id="turn">红方行棋</span>
+        <button class="ghost" id="restartBtn">重新开局</button>
+      </div>
+    </header>
+
+    <!-- 两栏布局：左棋盘 + 右侧栏；窄屏时自动变单列（见 style.css 的媒体查询） -->
+    <div class="layout">
+      <!-- 棋盘容器：#board 用 board.png 做底图，棋子/提示层按百分比绝对定位 -->
+      <div class="board-wrap">
+        <div id="board"></div>
+      </div>
+
+      <!-- 右侧栏：静态骨架，内容由 ui.js 填充；placeSide 只在摆盘阶段显示 -->
+      <aside class="side">
+        <!-- 摆盘面板（默认隐藏）：列出尚未摆上棋盘的角色，可点击选中或拖拽 -->
+        <section class="panel" id="placeSide" style="display:none">
+          <h2>待摆放角色</h2>
+          <div id="placeChips" class="place-chips"></div>
+          <div class="helptext" style="margin-top:6px">拖到棋盘上同类棋子的位置，或先点角色再点位置；点已放好的角色可取回。</div>
+        </section>
+        <section class="panel">
+          <!-- 状态栏：提示当前该做什么（选中/将军/技能冷却/错误原因），#statusText 由 ui.js 写入 -->
+          <h2>状态</h2>
+          <div id="statusText">点击己方棋子查看可走位置</div>
+        </section>
+        <section class="panel">
+          <!-- 操作区：悔棋 / 求和（人机模式隐藏）/ 复活（可用时闪烁）/ 认输 -->
+          <h2>操作</h2>
+          <div class="controls">
+            <!-- 按钮均由 ui.js 的 init() 绑定点击事件 -->
+            <button class="ghost" id="undoBtn">悔棋</button>
+            <button class="ghost" id="drawBtn">求和</button>
+            <button class="ghost" id="reviveBtn">复活</button>
+            <button class="ghost" id="resignBtn">认输</button>
+          </div>
+        </section>
+        <section class="panel">
+          <!-- 死亡区：ui.js 渲染阵亡棋子；角色显示复活等待回合/可复活高亮，基础棋子按类合并 -->
+          <h2>死亡区</h2>
+          <div class="dead-lines" id="deadZone"></div>
+        </section>
+        <section class="panel">
+          <!-- 走棋记录：ui.js 追加，最多显示最近 80 步，自动滚动到底 -->
+          <h2>走棋记录</h2>
+          <ol id="history"></ol>
+        </section>
+        <section class="panel">
+          <!-- 图例说明（静态文案）：金边=角色、蓝点=普通走法、金环=技能目标、数字=技能冷却 -->
+          <h2>说明</h2>
+          <div class="helptext">
+            带金边的棋子是<b>角色</b>，8 个技能全部可发动。<br>
+            蓝点=普通走法，金环=技能目标，青色虚线=骥可移动的友军。<br>
+            右上角数字=技能剩余冷却；叠子格显示下层棋子，承载中的零显示载子。<br>
+            点空处可取消选择。
+          </div>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <!-- 选人弹层（初始显示，关闭靠 .hidden）：双方各选至多 5 个角色，可指定替换位置；
+       另有双人/人机开关与 AI 难度选择 -->
+  <div id="setup">
+    <div class="setup-card">
+      <h2>选择上场角色</h2>
+      <p class="hintline">每方最多 5 个角色，双方可各选各的；点击角色卡加入，下方可指定替换同类棋子的哪个位置。</p>
+      <!-- 左右两列：红方 / 黑方各一块角色卡网格（.char-grid 由 ui.js 动态填充）+ 已选列表 -->
+      <div class="side-select">
+        <div class="side-col">
+          <h3 class="side-title red">红方</h3>
+          <!-- 角色卡由 ui.js 的 buildSetup() 按 XQ.CHARACTERS 生成；data-color 区分阵营 -->
+          <div class="char-grid" data-color="r"></div>
+          <div class="picked" id="pickedR"></div>
+        </div>
+        <div class="side-col">
+          <h3 class="side-title black">黑方</h3>
+          <div class="char-grid" data-color="b"></div>
+          <div class="picked" id="pickedB"></div>
+        </div>
+      </div>
+      <!-- 底部：人机开关+难度、双方已选计数、随机角色、开始对局 -->
+      <div class="setup-foot">
+        <label class="ai-toggle"><input type="checkbox" id="aiMode"> 人机对弈（你执红，电脑执黑）<select id="aiLevel" class="ai-level"><option value="easy">简单</option><option value="normal" selected>普通</option><option value="hard">困难</option></select></label>
+        <span id="charCount">红 0/5 · 黑 0/5</span>
+        <button class="ghost" id="randomBtn">随机角色</button>
+        <button class="primary" id="startBtn">开始对局</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 摆盘底栏（默认隐藏）：拖动提示 + “完成摆放，开始对局” -->
+  <div id="placeBar" class="hidden">
+    <span id="placeTip">把右侧角色拖到棋盘上同类棋子的位置（或先点角色再点位置）</span>
+    <button class="primary" id="placeDone">完成摆放，开始对局</button>
+  </div>
+
+  <!-- 终局弹层（默认隐藏）：ui.js 在将死/困毙/和棋/认输时填标题与原因 -->
+  <div id="over" class="hidden">
+    <div class="over-card">
+      <h3 id="overTitle">红方胜</h3>
+      <p id="overReason"></p>
+      <button class="primary" id="overBtn">再来一局</button>
+    </div>
+  </div>
+
+  <!-- 通用确认/选择弹层：技能确认、普通吃/技能吃二选一、悔棋/求和/认输确认、复活角色选择 -->
+  <div id="skillAsk" class="hidden">
+    <div class="over-card">
+      <h3 id="askTitle">技能</h3>
+      <p id="askMessage"></p>
+      <div id="askButtons" class="ask-buttons"></div>
+    </div>
+  </div>
+
+  <!-- 加载顺序不可颠倒：rules.js 先挂 window.XQ（纯规则引擎），ui.js 再消费它；
+       两者都是 IIFE，无构建、无模块系统 -->
+  <script src="rules.js"></script>
+  <script src="ui.js"></script>
+</body>
+</html>

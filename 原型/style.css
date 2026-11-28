@@ -1,0 +1,633 @@
+/* ============================================================================
+ * 《test3》原型 · 样式表（封闭测试 0.0.6）
+ * ----------------------------------------------------------------------------
+ * 【职责】视觉与布局，不含任何逻辑；页面结构见 index.html，交互见 ui.js。
+ *
+ * 【阅读顺序】
+ *   1) 主题变量（:root）与全局重置
+ *   2) 页面骨架：.app / 顶栏 / 两栏布局 #board + 侧栏
+ *   3) 棋子 .piece 与提示层 .hint（棋盘上的绝对定位元素）
+ *   4) 右侧栏面板、按钮、选人弹层、终局弹层
+ *   5) 文件后半部分是各版本迭代追加的覆盖规则（按出现顺序后写优先），
+ *      例如“点击容错”“统一提示层”“v1.3 黄圈/危险”“v1.4 白圈/黄点”。
+ *      阅读时若样式看起来重复，以文件末尾为准。
+ *
+ * 【坐标系】棋盘容器 #board 锁定宽高比 1036/1168，底图 board.png 拉伸铺满；
+ *   .piece / .hint 用 left/top 百分比 + translate(-50%,-50%) 定位到交叉点，
+ *   百分比由 ui.js 的 GEO（190/160/92）换算，因此任意宽度下都不会错位。
+ *
+ * 【层级 z-index】提示层 1~2（上一步起点点置底）< 棋子 3 < 选中 5 <
+ *   小菜单 31 < 技能/复活/骥提示 33 < 技能黄点 34 < 拖拽幽灵 100；
+ *   弹层：#placeBar 40、#setup 50、#over 60、#skillAsk 70。
+ * ========================================================================== */
+
+
+:root {
+  --paper: #f6efe1;
+  --ink: #2b2118;
+  --red: #b02a1e;
+  --black: #22201d;
+  --gold: #c9a227;
+  --blue: #2f6fd0;
+}
+
+/* ---------- 全局：盒模型、宣纸底色、宋体字 ---------- */
+* { box-sizing: border-box; }
+
+/* 页面背景：从顶部暖白到边缘米黄的径向渐变，模拟宣纸打光 */
+html, body {
+  margin: 0;
+  min-height: 100%;
+  background: radial-gradient(circle at 50% 0%, #fbf7ef, #e9dfc9 70%);
+  color: var(--ink);
+  font-family: "Songti SC", "SimSun", "Noto Serif SC", serif;
+}
+
+/* 主容器：最大宽度 980px 居中，给棋盘+侧栏留出边距 */
+.app {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 18px 16px 40px;
+}
+
+/* ---------- 顶栏：标题/版本、当前回合标签 ---------- */
+header.top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+header.top h1 {
+  font-size: 22px;
+  margin: 0;
+  letter-spacing: 2px;
+}
+
+header.top h1 small {
+  font-size: 13px;
+  letter-spacing: 0;
+  color: #7a6a55;
+  margin-left: 8px;
+}
+
+/* 回合标签：胶囊形；.red / .black 由 ui.js 随行动方切换 */
+#turn {
+  font-size: 16px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid #cbbfa8;
+  background: #fffdf7;
+}
+
+#turn.red { color: var(--red); border-color: #e0b5ae; }
+#turn.black { color: var(--black); }
+
+/* 主布局：左列 minmax(280,560) 棋盘 + 右列 252px 侧栏；≤780px 变单列 */
+.layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 560px) 252px;
+  gap: 18px;
+  align-items: start;
+}
+
+@media (max-width: 780px) {
+  .layout { grid-template-columns: 1fr; }
+}
+
+/* 棋盘外框：圆角+投影+内边距，衬托 board.png */
+.board-wrap {
+  position: relative;
+  border-radius: 10px;
+  box-shadow: 0 12px 30px rgba(70, 50, 20, .22), 0 2px 0 #d8cdb6;
+  padding: 10px;
+  background: #fdf9f0;
+}
+
+/* 棋盘本体：宽高比锁定 1036/1168（= board.png），overflow:hidden 裁掉出界提示；
+   --pfont 是棋子字号，由 ui.js 的 fitFont() 按实际宽度写入 */
+#board {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1036 / 1168;
+  background: url("board.png") center / 100% 100% no-repeat;
+  border-radius: 6px;
+  overflow: hidden;
+  --pfont: 22px;
+}
+
+/* ---------- 棋子：圆形居中十字交叉点上；颜色由 .r/.b 决定 ---------- */
+.piece {
+  position: absolute;
+  width: 7.9%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--pfont);
+  font-weight: 700;
+  background: radial-gradient(circle at 35% 30%, #fffdf6, #f0e6d2);
+  border: 2px solid currentColor;
+  cursor: pointer;
+  user-select: none;
+  transition: transform .08s ease, box-shadow .08s ease;
+  z-index: 3;
+}
+
+.piece.r { color: var(--red); }
+.piece.b { color: var(--black); }
+
+/* 角色棋子：金色描边，与基础棋子区分 */
+.piece.is-char {
+  box-shadow: 0 0 0 2px var(--gold), 0 4px 8px rgba(120, 90, 20, .25);
+}
+
+.piece:hover { transform: translate(-50%, -50%) scale(1.06); }
+
+/* 选中态：蓝色描边并抬高层级，盖住同格提示 */
+.piece.selected {
+  box-shadow: 0 0 0 4px var(--blue), 0 6px 14px rgba(30, 80, 180, .35);
+  z-index: 5;
+}
+
+/* ---------- 提示层：普通走法=蓝色小圆点；有子目标/技能在后续覆盖块改样式 ---------- */
+.hint {
+  position: absolute;
+  width: 2.6%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: rgba(47, 111, 208, .55);
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* 早期捕获标记环；v1.3 起统一改用 .gold / .risky，保留此规则不影响现有效果 */
+.hint.capture {
+  width: 8.2%;
+  background: transparent;
+  border: 3px solid rgba(176, 42, 30, .75);
+}
+
+/* ---------- 右侧栏：纵向排列的面板容器 ---------- */
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* 面板：浅底+细边+圆角，标题用 h2 的小号字 */
+.panel {
+  background: #fffdf7;
+  border: 1px solid #ddd2ba;
+  border-radius: 10px;
+  padding: 12px;
+}
+
+.panel h2 {
+  font-size: 14px;
+  margin: 0 0 8px;
+  color: #6b5b45;
+  letter-spacing: 1px;
+}
+
+/* 状态文案：默认灰褐；.check 为红色加粗（将军/错误提示） */
+#statusText {
+  min-height: 22px;
+  font-size: 15px;
+  color: #6b5b45;
+}
+
+#statusText.check { color: var(--red); font-weight: 700; }
+
+/* 死亡区：每行一种棋子，chip 为圆形小棋子标记；等待复活/可复活样式见文件后部 */
+.dead-lines { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.dead-lines .row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.dead-lines .tag { color: #8b7a62; }
+.chip {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; border-radius: 50%;
+  border: 1px solid currentColor; background: #fffdf6; font-size: 13px;
+}
+.chip.r { color: var(--red); }
+.chip.b { color: var(--black); }
+
+/* 走棋记录：限高滚动；列表编号与序号样式见文件后部 v1.4 覆盖块 */
+#history { margin: 0; padding-left: 16px; font-size: 12px; line-height: 1.5; color: #6b5b45; max-height: 210px; overflow: auto; }
+#history li { margin: 2px 0; }
+
+/* ---------- 按钮：primary=金色主操作，ghost=浅色次要操作 ---------- */
+button.primary {
+  font: inherit;
+  padding: 9px 22px;
+  border-radius: 8px;
+  border: 1px solid #7a5a2a;
+  background: linear-gradient(#f3dfae, #e4c778);
+  color: #3a2a10;
+  cursor: pointer;
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+button.primary:hover { filter: brightness(1.05); }
+button.ghost {
+  font: inherit; padding: 6px 12px; border-radius: 8px;
+  border: 1px solid #cbbfa8; background: #fffdf7; color: #6b5b45; cursor: pointer;
+}
+
+/* ---------- 选人弹层：遮罩、角色卡网格、已选列表 ---------- */
+/* 选人面板 */
+#setup {
+  position: fixed; inset: 0; z-index: 50;
+  background: rgba(40, 30, 15, .45);
+  display: flex; align-items: center; justify-content: center;
+  padding: 20px;
+}
+#setup.hidden { display: none; }
+
+.setup-card {
+  width: min(720px, 96vw);
+  max-height: 92vh; overflow: auto;
+  background: #fdf8ec;
+  border-radius: 14px;
+  padding: 20px 22px;
+  box-shadow: 0 20px 60px rgba(0,0,0,.35);
+}
+.setup-card h2 { margin: 0 0 4px; font-size: 20px; letter-spacing: 2px; }
+.setup-card p.hintline { margin: 0 0 14px; color: #7a6a55; font-size: 13px; }
+
+.group-title { font-size: 13px; color: #8b7a62; margin: 14px 0 6px; letter-spacing: 1px; }
+.char-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+
+/* 角色卡：名称/星级、技能名（可点开简介）、替换兵种与评级；.on 为已选态 */
+.char-card {
+  border: 1px solid #ddd2ba; border-radius: 10px; background: #fffdf7;
+  padding: 10px 12px; cursor: pointer; text-align: left;
+  transition: box-shadow .1s, border-color .1s;
+}
+.char-card:hover { border-color: #c9a227; }
+.char-card.on { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold) inset; background: #fff8e2; }
+.char-card .cname { font-size: 18px; font-weight: 700; }
+.char-card .cskill { font-size: 12px; color: #8b7a62; margin-top: 2px; }
+.char-card .cbadge { font-size: 11px; color: #a08a5f; }
+
+.setup-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 18px; }
+#charCount { font-size: 14px; color: #6b5b45; }
+
+/* ---------- 终局弹层：遮罩 + 居中卡片（标题/原因/再来一局） ---------- */
+#over {
+  position: fixed; inset: 0; z-index: 60;
+  background: rgba(30, 22, 10, .55);
+  display: flex; align-items: center; justify-content: center;
+}
+#over.hidden { display: none; }
+.over-card {
+  background: #fdf8ec; border-radius: 14px; padding: 26px 34px; text-align: center;
+  box-shadow: 0 20px 60px rgba(0,0,0,.4);
+}
+.over-card h3 { margin: 0 0 8px; font-size: 24px; letter-spacing: 2px; }
+.over-card p { margin: 0 0 16px; color: #7a6a55; }
+
+
+/* ---------- 技能相关提示：金环（技能目标）、冷却数字角标、确认弹层 ---------- */
+/* 技能目标 */
+.hint.skill {
+  width: 9%;
+  background: transparent;
+  border: 3px solid rgba(201, 162, 39, .95);
+  box-shadow: 0 0 0 3px rgba(201, 162, 39, .22);
+}
+
+.piece .cd {
+  position: absolute;
+  top: -8%;
+  right: -8%;
+  width: 36%;
+  height: 36%;
+  border-radius: 50%;
+  background: #c9a227;
+  color: #3a2a10;
+  font-size: 10px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #8a6a18;
+}
+
+#skillAsk {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: rgba(30, 22, 10, .5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+#skillAsk.hidden { display: none; }
+#skillAsk .over-card p { max-width: 280px; }
+
+
+/* 骥的斜邻友军：青色虚线圈（与技能金环、普通蓝点区分） */
+/* 骥·列阵：可选的斜邻友军 */
+.hint.ally {
+  width: 8.4%;
+  background: transparent;
+  border: 3px dashed rgba(38, 132, 133, .95);
+  box-shadow: 0 0 0 3px rgba(38, 132, 133, .18);
+}
+
+
+/* 鸦叠子：棋子外双环；下层棋子以小圆标在右下角（.under） */
+/* 鸦·叠子格 */
+.piece.stacked {
+  box-shadow: 0 0 0 2px var(--gold), 0 0 0 6px rgba(38, 132, 133, .35);
+}
+.piece .under {
+  position: absolute;
+  bottom: -6%;
+  right: -6%;
+  width: 40%;
+  height: 40%;
+  border-radius: 50%;
+  background: #f6efe1;
+  border: 1px solid #8a6a18;
+  color: #6b5b45;
+  font-size: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+/* 强制行动的鸦：红色呼吸动画，提示本回合只能动它 */
+/* 强制行动提示 */
+.piece.forced {
+  animation: pulse 1.1s ease-in-out infinite;
+}
+@keyframes pulse {
+  0%, 100% { box-shadow: 0 0 0 2px var(--gold), 0 0 0 6px rgba(176, 42, 30, .45); }
+  50% { box-shadow: 0 0 0 2px var(--gold), 0 0 0 10px rgba(176, 42, 30, .15); }
+}
+
+
+/* 零承载：外环 + 载子小圆（左下角，.carry 颜色跟随本方） */
+/* 零·承载状态 */
+.piece.carrying {
+  box-shadow: 0 0 0 2px var(--gold), 0 0 0 7px rgba(176, 42, 30, .3);
+}
+.piece .carry {
+  position: absolute;
+  bottom: -8%;
+  left: -8%;
+  width: 40%;
+  height: 40%;
+  border-radius: 50%;
+  background: #fdf3dc;
+  border: 1px solid #b02a1e;
+  color: #b02a1e;
+  font-size: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+
+/* ==========================================================================
+ * 以下为版本迭代追加的覆盖样式：同名选择器后写优先，合起来才是当前最终效果。
+ * ========================================================================== */
+/* ===== v1.1：选人面板 / 操作区 / 点击容错 ===== */
+.side-select { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 620px) { .side-select { grid-template-columns: 1fr; } }
+.side-col { border: 1px solid #e4d9c2; border-radius: 10px; padding: 10px; background: #fffdf7; }
+.side-title { margin: 0 0 8px; font-size: 15px; letter-spacing: 2px; }
+.side-title.red { color: var(--red); }
+.side-title.black { color: var(--black); }
+.side-col .char-grid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; }
+.side-col .char-card { padding: 6px 8px; }
+.side-col .char-card .cname { font-size: 16px; }
+.side-col .char-card .cskill { font-size: 11px; }
+.side-col .char-card .cbadge { font-size: 10px; }
+.picked { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; min-height: 10px; }
+.picked-row { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.picked-name { font-weight: 700; color: #5a4a34; min-width: 20px; }
+.picked-row select { font: inherit; font-size: 12px; padding: 1px 2px; border-radius: 5px; border: 1px solid #cbbfa8; background: #fffdf6; }
+.picked-del { border: none; background: transparent; color: #a08a5f; cursor: pointer; font-size: 14px; line-height: 1; }
+.picked-del:hover { color: var(--red); }
+.ai-toggle { font-size: 13px; color: #6b5b45; display: flex; align-items: center; gap: 6px; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; }
+.controls button { font-size: 13px; padding: 6px 10px; }
+.controls button:disabled { opacity: .45; cursor: not-allowed; }
+.helptext { font-size: 12px; color: #8b7a62; line-height: 1.75; }
+.ask-buttons { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+
+/* 交互容错：.hint 元素本身放大到 11%~13%（便于点击/触屏），
+   真正的视觉只用 ::after 画一个小点或圆环，因此看起来仍然小巧精确 */
+/* 点击容错：命中区加大，视觉仍小巧 */
+.hint { width: 11%; background: transparent; display: flex; align-items: center; justify-content: center; }
+.hint::after {
+  content: ""; width: 26%; height: 26%; border-radius: 50%;
+  background: rgba(47, 111, 208, .55);
+}
+.hint.capture::after {
+  width: 92%; height: 92%; background: transparent; box-sizing: border-box;
+  border: 3px solid rgba(176, 42, 30, .72);
+}
+.hint.skill { width: 13%; }
+.hint.skill::after {
+  width: 92%; height: 92%; background: transparent; box-sizing: border-box;
+  border: 3px solid rgba(201, 162, 39, .95);
+  box-shadow: 0 0 0 3px rgba(201, 162, 39, .2);
+}
+.hint.ally { width: 13%; }
+.hint.ally::after {
+  width: 92%; height: 92%; background: transparent; box-sizing: border-box;
+  border: 3px dashed rgba(38, 132, 133, .95);
+  box-shadow: 0 0 0 3px rgba(38, 132, 133, .16);
+}
+.hint.revive { width: 13%; }
+.hint.revive::after {
+  width: 92%; height: 92%; background: rgba(176, 42, 30, .16); box-sizing: border-box;
+  border: 3px dashed rgba(176, 42, 30, .9);
+}
+
+
+/* 统一清空旧提示层的边框/底色，避免与上面的派生规则叠加 */
+/* 统一提示层：命中区做大，视觉用 ::after 画环/点 */
+.hint.capture, .hint.skill, .hint.ally, .hint.revive {
+  border: none; box-shadow: none; width: 13%; background: transparent;
+}
+.hint.capture::after, .hint.skill::after, .hint.ally::after, .hint.revive::after {
+  content: "";
+}
+
+
+/* 提示配色语义：金=可吃/技能目标，红=落点危险，白=上一步 */
+/* ===== v1.3：黄圈统一 / 危险提示 / 复活倒计时 ===== */
+.hint.gold::after {
+  width: 92%; height: 92%; background: transparent; box-sizing: border-box;
+  border: 3px solid rgba(201, 162, 39, .95);
+  box-shadow: 0 0 0 3px rgba(201, 162, 39, .2);
+}
+.hint.risky::after {
+  background: rgba(210, 46, 34, .78);
+  width: 32%; height: 32%;
+}
+.hint.risky.gold::after {
+  width: 92%; height: 92%; background: transparent;
+  border: 3px solid rgba(210, 46, 34, .9);
+  box-shadow: 0 0 0 3px rgba(210, 46, 34, .2);
+}
+
+.piece.danger {
+  box-shadow: 0 0 0 3px rgba(210, 46, 34, .85), 0 0 12px 4px rgba(210, 46, 34, .4) !important;
+  animation: dangerPulse 1.2s ease-in-out infinite;
+}
+@keyframes dangerPulse {
+  0%, 100% { box-shadow: 0 0 0 3px rgba(210, 46, 34, .85), 0 0 10px 2px rgba(210, 46, 34, .35); }
+  50% { box-shadow: 0 0 0 4px rgba(210, 46, 34, .55), 0 0 16px 6px rgba(210, 46, 34, .15); }
+}
+
+/* 零的载子标记：红方红字、黑方黑字 */
+/* 载子颜色跟随本方 */
+.piece .carry { color: #6b5b45; border-color: #8a6a18; }
+.piece.r .carry { color: var(--red); border-color: var(--red); background: #fff6f2; }
+.piece.b .carry { color: var(--black); border-color: var(--black); background: #f7f5ef; }
+
+/* 死亡区补充：等待复活显示数字、可复活金圈呼吸、基础棋子 ×N */
+/* 死亡区：复活等待 / 可复活高亮 / 同类合并 */
+.chip.wait i { font-style: normal; font-size: 9px; margin-left: 1px; color: #b02a1e; font-weight: 700; }
+.chip.revivable {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 2px rgba(201, 162, 39, .5);
+  animation: readyGlow 1.4s ease-in-out infinite;
+}
+.chip-more { font-size: 11px; color: #8b7a62; margin-left: 2px; }
+#reviveBtn.ready {
+  border-color: #c9a227; color: #7a5a10;
+  animation: readyGlow 1.4s ease-in-out infinite;
+}
+@keyframes readyGlow {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(201, 162, 39, .35); }
+  50% { box-shadow: 0 0 0 5px rgba(201, 162, 39, .12); }
+}
+
+
+/* v1.4：技能空地落点改为黄点（更轻），上一步棋子白圈+起点白点 */
+/* ===== v1.4：技能黄点 / 上一步白圈白点 / 历史编号 ===== */
+.hint.golddot::after {
+  width: 30%; height: 30%; background: rgba(201, 162, 39, .9);
+  box-shadow: 0 0 0 2px rgba(201, 162, 39, .35);
+}
+.hint.golddot.risky::after {
+  background: rgba(210, 46, 34, .8);
+  box-shadow: 0 0 0 2px rgba(210, 46, 34, .3);
+}
+
+/* 上一步：白圈 + 白点（优先级最高） */
+.piece.lastmove {
+  outline: 3px solid rgba(255, 255, 255, .95);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, .95), 0 0 10px 3px rgba(255, 255, 255, .55) !important;
+}
+.hint.lastfrom {
+  z-index: 1; /* 置底：棋子与可落点在上 */
+}
+.hint.lastfrom::after {
+  width: 34%; height: 34%; background: rgba(255, 255, 255, .95);
+  box-shadow: 0 0 0 2px rgba(90, 70, 40, .45);
+}
+
+#history { list-style: none; padding-left: 4px; max-height: 260px; }
+#history li { margin: 1px 0; }
+.hist-no { display: inline-block; min-width: 22px; color: #a08a5f; }
+
+
+/* 摆盘：底部提示条、拖拽幽灵、合法位置蓝圈 */
+/* ===== 0.0.2：摆盘拖拽 ===== */
+#placeBar {
+  position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
+  display: flex; gap: 12px; align-items: center;
+  background: #fffdf7; border: 1px solid #d8c9a8; border-radius: 12px;
+  padding: 10px 16px; box-shadow: 0 10px 30px rgba(60, 40, 10, .25);
+  z-index: 40; font-size: 13px; color: #6b5b45; max-width: 92vw;
+}
+#placeBar.hidden { display: none; }
+.piece.draggable { cursor: grab; }
+.piece.draggable:active { cursor: grabbing; }
+.drag-ghost {
+  position: fixed; left: 0; top: 0; width: 64px; height: 64px;
+  transform: translate(-50%, -50%); z-index: 100; pointer-events: none;
+  opacity: .92; font-size: 26px; display: flex; align-items: center; justify-content: center;
+  border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fffdf6, #f0e6d2);
+  border: 2px solid currentColor; box-shadow: 0 10px 22px rgba(60, 40, 10, .35);
+}
+.hint.placeok::after {
+  width: 92%; height: 92%; background: rgba(47, 111, 208, .16);
+  box-sizing: border-box; border: 3px solid rgba(47, 111, 208, .9);
+}
+
+
+/* 待摆放角色 chip：金色胶囊，可点击选中或拖拽；.placed 表示棋子可拖动交换 */
+/* 0.0.2 摆盘：右侧待摆放角色 */
+.place-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.place-chip {
+  padding: 4px 12px; border-radius: 999px; border: 1px solid #c9a227;
+  background: #fff8e2; font-weight: 700; cursor: grab; user-select: none;
+}
+.place-chip.r { color: var(--red); }
+.place-chip.b { color: var(--black); }
+.place-chip:active { cursor: grabbing; }
+.piece.placed { cursor: pointer; }
+
+
+/* 落点小菜单：半透明毛玻璃，按钮只有自身可点（容器 pointer-events:none），
+   避免挡住下方棋盘的点击 */
+/* 技能小菜单（棋子旁，半透明） */
+.piece-menu {
+  position: absolute; z-index: 30; display: flex; gap: 4px; padding: 5px 7px;
+  background: rgba(255, 253, 246, .82); border: 1px solid rgba(120, 90, 40, .35);
+  border-radius: 10px; box-shadow: 0 6px 18px rgba(60, 40, 10, .22);
+  transform: translate(-50%, 0); backdrop-filter: blur(2px);
+}
+.piece-menu button {
+  font: inherit; font-size: 12px; padding: 3px 8px; border-radius: 7px;
+  border: 1px solid #cbbfa8; background: rgba(255, 255, 255, .7); color: #5a4a34; cursor: pointer;
+}
+.piece-menu button.primary { border-color: #c9a227; background: #fff2c9; font-weight: 700; }
+.piece-menu button.disabled { opacity: .4; cursor: not-allowed; }
+
+.piece-menu { pointer-events: none; }
+.piece-menu button { pointer-events: auto; }
+
+
+/* 选人卡附加信息：power 星级、技能名可点、CD 说明 */
+/* 0.0.4：角色评级与技能提示 */
+.cpower { font-size: 11px; color: #c9a227; margin-left: 4px; }
+.cskill .skill-link { cursor: pointer; text-decoration: underline dotted #b9a77f; }
+.cskill .skill-link:hover { color: #8a6a18; }
+.ccd { margin-left: 6px; font-size: 10px; color: #a08a5f; }
+
+
+/* 小菜单加压：按钮更紧凑，并重新安排提示层与菜单的 z-index */
+/* 0.0.4 修复：技能小窗缩小命中区，黄点/红点浮于小窗之上 */
+.piece-menu {
+  padding: 2px 3px !important;
+  gap: 2px !important;
+  border-radius: 8px !important;
+}
+.piece-menu button {
+  font-size: 11px !important;
+  padding: 1px 5px !important;
+  border-radius: 5px !important;
+}
+.hint.golddot { z-index: 34; }
+.hint.skill, .hint.ally, .hint.revive, .hint.lastfrom { z-index: 33; }
+.piece-menu { z-index: 31; }
+
+
+/* 上一步起点白点置底，避免盖住棋子与可落点 */
+/* 0.0.4 修复：上一步白点必须置底（棋子与可落点都在它上面） */
+.hint.lastfrom, .hint.lastfrom::after { z-index: 1 !important; }
